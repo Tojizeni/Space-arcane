@@ -1,21 +1,27 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Canvas, useFrame } from '@react-three/fiber'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Stars, useGLTF } from '@react-three/drei'
-import { Box3, Line3, Object3D, Plane, Vector3 } from 'three'
+import { AnimationMixer, Box3, Line3, Object3D, Plane, Vector3 } from 'three'
 
 const M = '/models/'
-const PLAYER = M + 'sci_fi_spaceship_FINAL.glb'
+// player: XJ-6 airspeeder + armoured driver (T-visor helmet, jetpack, yoke grip)
+const PLAYER = M + 'xj6_airspeeder.glb'
 const GUNSHIP = M + 'sci_fi_gunship.glb'
 const DROPSHIP = M + 'space_ship.glb'
 const ROCK = M + 'meteor.glb'
 const BIG_ROCK = M + 'met02_meteor.glb'
 const FAR_ROCK = M + 'meteor_far.glb'
 
+// phone ya touch screen? ek baar hi check hota hai
+const isTouch =
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window)
+
 // har laser ka apna hisab: cooldown (sec), speed, damage, pierce = aar paar
 const WEAPONS = [
-    { name: 'Plasma Lance', url: M + 'laser_plasma.glb', cooldown: 0.18, speed: 80, damage: 1, size: 4, pierce: false },
-    { name: 'Ion Vortex', url: M + 'laser_ion.glb', cooldown: 0.35, speed: 60, damage: 2, size: 4.5, pierce: false },
-    { name: 'Void Reaper', url: M + 'laser_void.glb', cooldown: 0.8, speed: 45, damage: 4, size: 5.5, pierce: true },
+    { name: 'Plasma Lance', url: M + 'laser_plasma.glb', cooldown: 0.18, speed: 80, damage: 1, size: 5, pierce: false },
+    { name: 'Ion Vortex', url: M + 'laser_ion.glb', cooldown: 0.35, speed: 60, damage: 2, size: 6.5, pierce: false },
+    { name: 'Void Reaper', url: M + 'laser_void.glb', cooldown: 0.8, speed: 45, damage: 4, size: 7, pierce: true },
 ]
 const POOL = 6
 
@@ -33,9 +39,11 @@ const LIMIT_X = 10
 const LIMIT_Y = 5
 const random = (min, max) => min + Math.random() * (max - min)
 
-// model ko center karta hai, tay size deta hai aur andar ki lights hatata hai
-function Model({ url, size, rotation = [0, 0, 0] }) {
-    const { scene } = useGLTF(url)
+// model ko center karta hai, tay size deta hai, lights hatata hai
+// aur (animate) to GLB ke andar ki harkatein bhi chalata hai
+function Model({ url, size, rotation = [0, 0, 0], animate = false }) {
+    const { scene, animations } = useGLTF(url)
+    const mixer = useRef(null)
     const { object, scale, offset } = useMemo(() => {
         const object = scene.clone(true)
         const lights = []
@@ -48,6 +56,21 @@ function Model({ url, size, rotation = [0, 0, 0] }) {
         return { object, scale, offset }
     }, [scene, size])
 
+    // laser ke pulse rings, ship ke engine glow waghera
+    useEffect(() => {
+        if (!animate || !animations.length) return
+        mixer.current = new AnimationMixer(object)
+        animations.forEach((clip) => mixer.current.clipAction(clip).play())
+        return () => {
+            mixer.current?.stopAllAction()
+            mixer.current = null
+        }
+    }, [object, animations, animate])
+
+    useFrame((_, delta) => {
+        if (mixer.current) mixer.current.update(Math.min(delta, 0.05))
+    })
+
     return (
         <group rotation={rotation} scale={scale}>
             <primitive object={object} position={offset} />
@@ -55,8 +78,8 @@ function Model({ url, size, rotation = [0, 0, 0] }) {
     )
 }
 
-// raste ke bahar, peeche background mein bahte hue meteors
-function BackgroundRocks({ count = 45 }) {
+// raste ke bahar, peeche background mein bahte hue meteors (phone par kam)
+function BackgroundRocks({ count = isTouch ? 24 : 45 }) {
     const { scene } = useGLTF(FAR_ROCK)
     const mesh = useRef()
     const dummy = useMemo(() => new Object3D(), [])
@@ -112,8 +135,8 @@ const FORWARD = new Vector3(0, 0, -1)
 const radiusOf = (i) => ENEMIES[i].size * 0.4
 const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v))
 
-// mouse se nishana, lock-on lasers, momentum aur takkar
-function World({ weapon, setWeapon, addScore, damage, over }) {
+// mouse ya joystick se nishana, lock-on lasers, momentum aur takkar
+function World({ weapon, setWeapon, addScore, damage, over, controls }) {
     const keys = useRef({})
     const player = useRef()
     const reticle = useRef()
@@ -184,9 +207,12 @@ function World({ weapon, setWeapon, addScore, damage, over }) {
             if (n >= 0) setWeapon(n)
         }
         const up = (e) => { keys.current[e.code] = false }
-        const mouseDown = () => { keys.current.Mouse = true }
-        const mouseUp = () => { keys.current.Mouse = false }
-        const events = { keydown: down, keyup: up, pointerdown: mouseDown, pointerup: mouseUp }
+        // touch par joystick/fire window ke events se nahi chalte
+        const mouseDown = () => { if (!isTouch) keys.current.Mouse = true }
+        const mouseUp = () => { if (!isTouch) keys.current.Mouse = false }
+        // alt-tab par key atki reh jati thi
+        const blur = () => { keys.current = {} }
+        const events = { keydown: down, keyup: up, pointerdown: mouseDown, pointerup: mouseUp, blur }
         Object.entries(events).forEach(([name, fn]) => window.addEventListener(name, fn))
         return () => Object.entries(events).forEach(([name, fn]) => window.removeEventListener(name, fn))
     }, [setWeapon])
@@ -205,12 +231,21 @@ function World({ weapon, setWeapon, addScore, damage, over }) {
         const ship = player.current
         const v = state.velocity
 
-        // vacuum: thrust se raftaar banti hai, chorne par ship behti rehti hai
-        const dirX = (k.ArrowRight || k.KeyD ? 1 : 0) - (k.ArrowLeft || k.KeyA ? 1 : 0)
-        const dirY = (k.ArrowUp || k.KeyW ? 1 : 0) - (k.ArrowDown || k.KeyS ? 1 : 0)
-        v.x += dirX * 30 * dt
-        v.y += dirY * 24 * dt
-        v.multiplyScalar(Math.exp((k.ShiftLeft ? -4 : -0.35) * dt)) // Shift = brake
+        // vacuum: thrust se raftaar banti hai, chhone par ship behti rehti hai
+        let dirX, dirY
+        if (isTouch) {
+            // phone: analog seedhi raftaar chunata hai, brake ki zaroorat nahi
+            dirX = controls.current.joyX
+            dirY = controls.current.joyY
+            v.x += (dirX * 14 - v.x) * Math.min(1, 9 * dt)
+            v.y += (dirY * 11 - v.y) * Math.min(1, 9 * dt)
+        } else {
+            dirX = (k.ArrowRight || k.KeyD ? 1 : 0) - (k.ArrowLeft || k.KeyA ? 1 : 0)
+            dirY = (k.ArrowUp || k.KeyW ? 1 : 0) - (k.ArrowDown || k.KeyS ? 1 : 0)
+            v.x += dirX * 30 * dt
+            v.y += dirY * 24 * dt
+            v.multiplyScalar(Math.exp((k.ShiftLeft ? -4 : -0.35) * dt)) // Shift = brake
+        }
         v.clampLength(0, 16)
         ship.position.x += v.x * dt
         ship.position.y += v.y * dt
@@ -227,16 +262,29 @@ function World({ weapon, setWeapon, addScore, damage, over }) {
         camera.position.y += (4.5 + ship.position.y * 0.35 - camera.position.y) * 4 * dt
 
         // nishana aur lock-on
-        raycaster.setFromCamera(pointer, camera)
-        raycaster.ray.intersectPlane(state.plane, state.aim)
         let lock = -1
         let best = Infinity
-        enemies.current.forEach((enemy, i) => {
-            const z = enemy.position.z
-            if (z > -2 || z < -90) return
-            const miss = raycaster.ray.distanceToPoint(enemy.position) - radiusOf(i)
-            if (miss < 2 && miss < best) { best = miss; lock = i }
-        })
+        if (isTouch) {
+            // phone par mouse nahi: sabse qareeb-saamne wale dushman par khud lock
+            enemies.current.forEach((enemy, i) => {
+                const z = enemy.position.z
+                if (z > -2 || z < -90) return
+                const p = enemy.position
+                const near = Math.hypot(p.x - ship.position.x, p.y - ship.position.y)
+                const score = near * 2 + Math.abs(z + 25) * 0.35
+                if (score < best) { best = score; lock = i }
+            })
+            if (lock < 0) { state.aim.copy(ship.position); state.aim.z -= 40 }
+        } else {
+            raycaster.setFromCamera(pointer, camera)
+            raycaster.ray.intersectPlane(state.plane, state.aim)
+            enemies.current.forEach((enemy, i) => {
+                const z = enemy.position.z
+                if (z > -2 || z < -90) return
+                const miss = raycaster.ray.distanceToPoint(enemy.position) - radiusOf(i)
+                if (miss < 2 && miss < best) { best = miss; lock = i }
+            })
+        }
         const mark = lock >= 0 ? enemies.current[lock].position : state.aim
         reticle.current.position.copy(mark)
         reticle.current.quaternion.copy(camera.quaternion)
@@ -245,7 +293,7 @@ function World({ weapon, setWeapon, addScore, damage, over }) {
 
         // fire
         cooldown.current -= dt
-        if ((k.Space || k.Mouse) && cooldown.current <= 0) {
+        if ((k.Space || k.Mouse || (isTouch && controls.current.fire)) && cooldown.current <= 0) {
             const i = state.bullets.findIndex((b) => b.w === weapon && !b.active)
             if (i >= 0) {
                 const b = state.bullets[i]
@@ -445,20 +493,20 @@ function World({ weapon, setWeapon, addScore, damage, over }) {
     return (
         <>
             <group ref={player}>
-                <Model url={PLAYER} size={4.2} rotation={[0, Math.PI, 0]} />
+                <Model url={PLAYER} size={4.2} rotation={[0, Math.PI, 0]} animate />
             </group>
 
             {ENEMIES.map((e, i) => (
                 <group key={i} ref={(el) => { enemies.current[i] = el }}>
                     <group>
-                        <Model url={e.url} size={e.size} rotation={e.rotation} />
+                        <Model url={e.url} size={e.size} rotation={e.rotation} animate />
                     </group>
                 </group>
             ))}
 
             {state.bullets.map((b, i) => (
                 <group key={i} ref={(el) => { bullets.current[i] = el }} visible={false}>
-                    <Model url={WEAPONS[b.w].url} size={WEAPONS[b.w].size} rotation={[0, Math.PI, 0]} />
+                    <Model url={WEAPONS[b.w].url} size={WEAPONS[b.w].size} rotation={[0, Math.PI, 0]} animate />
                 </group>
             ))}
 
@@ -484,58 +532,330 @@ function World({ weapon, setWeapon, addScore, damage, over }) {
     )
 }
 
-function Play({ restart }) {
+// seedha phone (portrait) me zyada dikhe, is liye FOV badalti hai
+function ResponsiveCamera() {
+    const camera = useThree((s) => s.camera)
+    const size = useThree((s) => s.size)
+    useEffect(() => {
+        camera.fov = size.height >= size.width ? 76 : 62
+        camera.updateProjectionMatrix()
+    }, [camera, size])
+    return null
+}
+
+// mobile controls: neeche-baayen fixed analog (hamesha dikhta hai),
+// neeche-daayen fire button, weapon pills upar
+// poora screen invisible zone se kaam karta hai - baayen = move, daayen = fire
+const RADIUS = 56 // analog ka daayra (px)
+
+function TouchControls({ controls, weapon, setWeapon }) {
+    const zone = useRef()
+    const base = useRef()
+    const knob = useRef()
+    const ids = useRef({ move: null, fire: null })
+    const [firing, setFiring] = useState(false)
+
+    const drag = (e) => {
+        // analog fixed rehta hai: ungli ka base-center se vector hi input hai
+        const r = base.current.getBoundingClientRect()
+        let dx = e.clientX - (r.left + r.width / 2)
+        let dy = e.clientY - (r.top + r.height / 2)
+        const len = Math.hypot(dx, dy)
+        if (len > RADIUS) { dx = (dx / len) * RADIUS; dy = (dy / len) * RADIUS }
+        knob.current.style.transform = `translate(${dx}px, ${dy}px)`
+        const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v) // halka kantaal (deadzone)
+        controls.current.joyX = dead(dx / RADIUS)
+        controls.current.joyY = dead(-dy / RADIUS) // screen ka upar = ship ka upar
+    }
+
+    const start = (e) => {
+        const half = window.innerWidth / 2
+        if (e.clientX < half && ids.current.move === null) {
+            ids.current.move = e.pointerId
+            drag(e)
+            zone.current.setPointerCapture(e.pointerId)
+        } else if (e.clientX >= half && ids.current.fire === null) {
+            ids.current.fire = e.pointerId
+            controls.current.fire = true
+            setFiring(true)
+        }
+    }
+    const move = (e) => {
+        if (e.pointerId !== ids.current.move) return
+        drag(e)
+    }
+    const end = (e) => {
+        if (e.pointerId === ids.current.move) {
+            ids.current.move = null
+            controls.current.joyX = 0
+            controls.current.joyY = 0
+            knob.current.style.transform = 'translate(0px, 0px)'
+        }
+        if (e.pointerId === ids.current.fire) {
+            ids.current.fire = null
+            controls.current.fire = false
+            setFiring(false)
+        }
+    }
+
+    return (
+        <>
+            {/* poora screen: baayen = analog, daayen = fire */}
+            <div
+                ref={zone}
+                className="absolute inset-0"
+                style={{ touchAction: 'none' }}
+                onPointerDown={start}
+                onPointerMove={move}
+                onPointerUp={end}
+                onPointerCancel={end}
+            />
+            {/* analog stick: neeche-baayen, hamesha dikhta hai */}
+            <div
+                ref={base}
+                className="pointer-events-none absolute"
+                style={{
+                    left: 'calc(1rem + env(safe-area-inset-left))',
+                    bottom: 'calc(1.25rem + env(safe-area-inset-bottom))',
+                    width: RADIUS * 2, height: RADIUS * 2,
+                }}
+            >
+                <div className="absolute inset-0 rounded-full border-2 border-sky-400/50 bg-slate-900/50" />
+                <div className="absolute inset-[20%] rounded-full border border-sky-400/25" />
+                <span className="absolute left-1/2 top-[4%] -translate-x-1/2 text-[10px] text-sky-400/60">▲</span>
+                <span className="absolute bottom-[4%] left-1/2 -translate-x-1/2 text-[10px] text-sky-400/60">▼</span>
+                <span className="absolute left-[3%] top-1/2 -translate-y-1/2 text-[10px] text-sky-400/60">◀</span>
+                <span className="absolute right-[3%] top-1/2 -translate-y-1/2 text-[10px] text-sky-400/60">▶</span>
+                <div
+                    ref={knob}
+                    className="absolute left-1/2 top-1/2 h-14 w-14 -ml-7 -mt-7 rounded-full border-2 border-sky-300/70 bg-sky-400/40"
+                />
+            </div>
+            {/* fire button: neeche-daayen, dabane par roshan */}
+            <div
+                className={`pointer-events-none absolute flex items-center justify-center rounded-full border-2 transition-all ${firing ? 'scale-95 border-rose-300 bg-rose-500/60' : 'border-rose-500/60 bg-rose-500/20'
+                    }`}
+                style={{
+                    right: 'calc(1rem + env(safe-area-inset-right))',
+                    bottom: 'calc(1.25rem + env(safe-area-inset-bottom))',
+                    width: 84, height: 84,
+                }}
+            >
+                <span className="select-none text-3xl drop-shadow-[0_0_6px_rgba(244,63,94,0.8)]">🔥</span>
+            </div>
+            {/* weapon buttons: fire ke upar */}
+            <div
+                className="absolute flex flex-col gap-2"
+                style={{
+                    right: 'calc(1rem + env(safe-area-inset-right))',
+                    bottom: 'calc(8.5rem + env(safe-area-inset-bottom))',
+                }}
+            >
+                {WEAPONS.map((w, i) => (
+                    <button
+                        key={w.name}
+                        onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); setWeapon(i) }}
+                        className={`rounded-lg px-3 py-2 text-xs font-bold tracking-wide ${i === weapon
+                                ? 'border border-sky-300/70 bg-sky-500/80 text-white'
+                                : 'border border-slate-500/50 bg-slate-800/70 text-slate-300'
+                            }`}
+                        style={{ touchAction: 'manipulation' }}
+                    >
+                        {i + 1} · {w.name}
+                    </button>
+                ))}
+            </div>
+        </>
+    )
+}
+
+// start screen: title, best score, fullscreen+landscape option (phone), START
+function StartScreen({ best, onStart }) {
+    const [fs, setFs] = useState(true)
+    return (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/70 p-6 text-white backdrop-blur-sm">
+            <h1 className="text-center text-4xl font-black tracking-widest text-sky-300 drop-shadow-[0_0_14px_rgba(56,189,248,0.7)] sm:text-5xl">
+                STELLAR STRIKE
+            </h1>
+            <p className="text-sm text-slate-300">3 weapons · 7 dushman · ek ship</p>
+            {best > 0 && <p className="text-sm font-bold text-amber-300">Best: {best}</p>}
+            {isTouch && (
+                <label className="mt-1 flex items-center gap-2 text-sm text-slate-200">
+                    <input
+                        type="checkbox"
+                        checked={fs}
+                        onChange={(e) => setFs(e.target.checked)}
+                        className="h-4 w-4 accent-sky-400"
+                    />
+                    Fullscreen landscape me khelo
+                </label>
+            )}
+            <button
+                onClick={() => onStart(fs)}
+                className="mt-3 cursor-pointer rounded-xl bg-sky-500 px-10 py-3 text-xl font-bold tracking-wider shadow-lg shadow-sky-500/50 transition-transform active:scale-95"
+            >
+                ▶ START
+            </button>
+            <p className="mt-4 max-w-xs text-center text-xs leading-relaxed text-slate-400">
+                {isTouch
+                    ? 'Baayen analog se chalao · daayen side ya 🔥 button se fire · upar ke buttons se weapon'
+                    : 'WASD/Arrows: chalao · Mouse: nishana · Click/Space: fire · Shift: brake · 1/2/3: weapon'}
+            </p>
+            <p className="absolute bottom-2 left-1/2 w-full -translate-x-1/2 px-6 text-center text-[10px] leading-tight text-slate-500">
+                Models: “Space Ship” by Jom, “MET02 Meteor” by Hodisfut,
+                “Meteor” by Maxim Mavrichev (CC BY 4.0, Sketchfab) · “XJ-6 Airspeeder” (Star Wars Hunters)
+            </p>
+        </div>
+    )
+}
+
+function Play({ restart, autoStart = false }) {
     const [weapon, setWeapon] = useState(0)
     const [score, setScore] = useState(0)
     const [health, setHealth] = useState(100)
+    const [hint, setHint] = useState(true)
+    const [started, setStarted] = useState(autoStart)
+    const controls = useRef({ joyX: 0, joyY: 0, fire: false })
+    const [best, setBest] = useState(() => {
+        try { return Number(localStorage.getItem('best-score')) || 0 } catch { return 0 }
+    })
     const over = health <= 0
 
+    // start dabate hi fullscreen + landscape (phone) - user gesture chahiye hota hai
+    const start = async (fs) => {
+        setStarted(true)
+        if (fs && isTouch) {
+            try {
+                if (!document.fullscreenElement) await document.documentElement.requestFullscreen()
+                try { await screen.orientation.lock('landscape') } catch { /* iPhone mana karta hai */ }
+            } catch { /* kuch browsers block karenge, koi baat nahi */ }
+        }
+    }
+
+    const toggleFullscreen = () => {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => { })
+        else document.documentElement.requestFullscreen().catch(() => { })
+    }
+
+    useEffect(() => {
+        if (!started) return
+        const t = setTimeout(() => setHint(false), 7000)
+        return () => clearTimeout(t)
+    }, [started])
+
+    useEffect(() => {
+        if (over && score > best) {
+            setBest(score)
+            try { localStorage.setItem('best-score', String(score)) } catch { /* private mode */ }
+        }
+    }, [over, score, best])
+
+    const hurt = (amount) => {
+        setHealth((h) => Math.max(0, h - amount))
+        if (isTouch && navigator.vibrate) navigator.vibrate(60) // takkar me jhatka
+    }
+
     return (
-        <div className="relative w-screen h-screen bg-slate-950 cursor-crosshair select-none">
+        <div
+            className="relative h-screen w-screen cursor-crosshair select-none"
+            style={{ height: '100dvh', touchAction: 'none' }}
+            onContextMenu={(e) => e.preventDefault()}
+        >
+            <style>{`html,body{overscroll-behavior:none} *{-webkit-tap-highlight-color:transparent}`}</style>
             <Canvas
-                dpr={1}
-                gl={{ antialias: false, powerPreference: 'high-performance' }}
-                camera={{ position: [0, 4.5, 12], fov: 62 }}
+                dpr={isTouch ? Math.min(window.devicePixelRatio || 1, 1.5) : 1}
+                gl={{ antialias: false, alpha: false, powerPreference: 'high-performance' }}
+                camera={{ position: [0, 4.5, 12], fov: 62, far: 400 }}
                 onCreated={({ camera }) => camera.lookAt(0, 0, -12)}
             >
                 <color attach="background" args={['#020617']} />
                 <fog attach="fog" args={['#020617', 60, 150]} />
                 <ambientLight intensity={1.2} />
                 <directionalLight position={[5, 8, 5]} intensity={2.5} />
-                <Stars radius={100} depth={50} count={1200} factor={4} fade />
+                <Stars radius={100} depth={50} count={isTouch ? 600 : 1200} factor={4} fade />
                 <BackgroundRocks />
-                <World
-                    weapon={weapon}
-                    setWeapon={setWeapon}
-                    addScore={(points) => setScore((s) => s + points)}
-                    damage={(amount) => setHealth((h) => Math.max(0, h - amount))}
-                    over={over}
-                />
+                <ResponsiveCamera />
+                {started && (
+                    <World
+                        weapon={weapon}
+                        setWeapon={setWeapon}
+                        addScore={(points) => setScore((s) => s + points)}
+                        damage={hurt}
+                        over={over}
+                        controls={controls}
+                    />
+                )}
             </Canvas>
 
-            <div className="pointer-events-none absolute top-3 left-4 text-white">
-                <p className="text-2xl font-bold">Score: {score}</p>
-                <div className="mt-1 h-3 w-52 rounded bg-slate-700">
-                    <div className="h-3 rounded bg-emerald-400" style={{ width: `${health}%` }} />
-                </div>
-                <p className="mt-1 text-sm text-sky-300">{weapon + 1}. {WEAPONS[weapon].name}</p>
-                <p className="text-xs text-slate-400">WASD/Arrows: chalao · Mouse: nishana · Click/Space: fire · Shift: brake · 1/2/3</p>
-            </div>
+            {isTouch && started && !over && (
+                <TouchControls controls={controls} weapon={weapon} setWeapon={setWeapon} />
+            )}
+
+            {started && !over && (
+                <>
+                    {/* HUD */}
+                    <div
+                        className="pointer-events-none absolute left-4 text-white"
+                        style={{ top: 'calc(0.75rem + env(safe-area-inset-top))' }}
+                    >
+                        <p className="text-2xl font-bold">
+                            Score: {score}
+                            {best > 0 && <span className="ml-2 text-sm font-normal text-slate-400">Best: {best}</span>}
+                        </p>
+                        <div className="mt-1 h-3 w-52 rounded bg-slate-700">
+                            <div
+                                className={`h-3 rounded ${health > 40 ? 'bg-emerald-400' : 'bg-rose-500'}`}
+                                style={{ width: `${health}%` }}
+                            />
+                        </div>
+                        <p className="mt-1 text-sm text-sky-300">{weapon + 1}. {WEAPONS[weapon].name}</p>
+                        <p className="mt-1 text-xs text-slate-400">
+                            {isTouch ? 'Baayen: analog · Daayen: fire · Buttons: weapon' : 'WASD/Arrows · Mouse · Click/Space: fire · Shift: brake · 1/2/3'}
+                        </p>
+                    </div>
+
+                    {/* fullscreen toggle (phone) */}
+                    {isTouch && (
+                        <button
+                            onPointerDown={(e) => { e.stopPropagation(); e.preventDefault(); toggleFullscreen() }}
+                            className="absolute flex h-10 w-10 items-center justify-center rounded-lg border border-slate-500/50 bg-slate-800/60 text-lg text-slate-200"
+                            style={{
+                                top: 'calc(0.5rem + env(safe-area-inset-top))',
+                                right: 'calc(0.5rem + env(safe-area-inset-right))',
+                            }}
+                        >
+                            ⛶
+                        </button>
+                    )}
+
+                    {hint && (
+                        <p className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-lg bg-black/50 px-4 py-2 text-center text-sm text-sky-200">
+                            {isTouch ? 'Analog se chalao · 🔥 ya daayen se fire' : 'Mouse se nishana · Click ya Space se fire'}
+                        </p>
+                    )}
+                </>
+            )}
+
+            {!started && <StartScreen best={best} onStart={start} />}
 
             {over && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 text-white">
                     <p className="text-4xl font-bold">Game Over</p>
                     <p className="mt-2">Score: {score}</p>
-                    <button onClick={restart} className="mt-4 rounded bg-sky-500 px-6 py-2 font-bold cursor-pointer">
+                    <p className="text-sm text-slate-400">Best: {best}</p>
+                    <button onClick={restart} className="mt-4 cursor-pointer rounded bg-sky-500 px-6 py-2 font-bold">
                         Dobara khelo
                     </button>
                 </div>
             )}
 
-            <p className="pointer-events-none absolute bottom-2 left-3 text-xs text-slate-400">
-                Models (CC BY 4.0, Sketchfab): “Space Ship” by Jom, “MET02 Meteor” by Hodisfut,
-                “Meteor” by Maxim Mavrichev
-            </p>
+            {/* credits start screen par hain - phone par analog/fire ke raste mein nahi */}
+            {!isTouch && (
+                <p className="pointer-events-none absolute bottom-2 left-3 text-xs text-slate-500">
+                    Models: “Space Ship” by Jom, “MET02 Meteor” by Hodisfut,
+                    “Meteor” by Maxim Mavrichev (CC BY 4.0, Sketchfab) · “XJ-6 Airspeeder” (Star Wars Hunters)
+                </p>
+            )}
         </div>
     )
 }
@@ -562,10 +882,16 @@ export default function Game() {
         )
     }, [])
 
-    if (missing && missing.length === 0) return <Play key={run} restart={() => setRun((r) => r + 1)} />
+    // sab files mil gayi to pehle se load ho jayen
+    useEffect(() => {
+        if (missing && missing.length === 0) FILES.forEach((url) => useGLTF.preload(url))
+    }, [missing])
+
+    if (missing && missing.length === 0)
+        return <Play key={run} autoStart={run > 0} restart={() => setRun((r) => r + 1)} />
 
     return (
-        <div className="w-screen h-screen bg-slate-950 text-white p-8">
+        <div className="h-screen w-screen bg-slate-950 p-8 text-white" style={{ height: '100dvh' }}>
             {!missing ? (
                 <p>Loading...</p>
             ) : (
