@@ -4,8 +4,13 @@ import { Stars, useGLTF } from '@react-three/drei'
 import { AnimationMixer, Box3, Line3, Object3D, Plane, Vector3 } from 'three'
 
 const M = '/models/'
-// player: XJ-6 airspeeder + armoured driver (T-visor helmet, jetpack, yoke grip)
-const PLAYER = M + 'xj6_airspeeder.glb'
+// player ke 3 ship options - start screen par choose karo
+const SHIPS = [
+    { id: 'xj6', name: 'XJ-6 Speeder', desc: 'Armoured driver ke saath', url: M + 'xj6_airspeeder.glb', preview: 3 },
+    { id: 'star', name: 'Star Fighter', desc: 'Bhari bharkam fighter', url: M + 'sci_fi_spaceship_FINAL.glb', preview: 5.2 },
+    { id: 'gun', name: 'Hunter Gunship', desc: 'Dushman ka gunship', url: M + 'sci_fi_gunship.glb', preview: 3.8 },
+]
+const PLAYER = SHIPS[0].url
 const GUNSHIP = M + 'sci_fi_gunship.glb'
 const DROPSHIP = M + 'space_ship.glb'
 const ROCK = M + 'meteor.glb'
@@ -136,7 +141,7 @@ const radiusOf = (i) => ENEMIES[i].size * 0.4
 const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v))
 
 // mouse ya joystick se nishana, lock-on lasers, momentum aur takkar
-function World({ weapon, setWeapon, addScore, damage, over, controls }) {
+function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl }) {
     const keys = useRef({})
     const player = useRef()
     const reticle = useRef()
@@ -265,16 +270,19 @@ function World({ weapon, setWeapon, addScore, damage, over, controls }) {
         let lock = -1
         let best = Infinity
         if (isTouch) {
-            // phone par mouse nahi: sabse qareeb-saamne wale dushman par khud lock
+            // phone: daayen analog se nishana (ship se aage direction me),
+            // analog chhoda ho to seedha-aage. auto-aim NAHI - haath me aim hai.
+            state.aim.set(
+                ship.position.x + controls.current.aimX * 16,
+                ship.position.y + controls.current.aimY * 11,
+                -40,
+            )
             enemies.current.forEach((enemy, i) => {
-                const z = enemy.position.z
-                if (z > -2 || z < -90) return
                 const p = enemy.position
-                const near = Math.hypot(p.x - ship.position.x, p.y - ship.position.y)
-                const score = near * 2 + Math.abs(z + 25) * 0.35
-                if (score < best) { best = score; lock = i }
+                if (p.z > -2 || p.z < -90) return
+                const miss = Math.hypot(p.x - state.aim.x, p.y - state.aim.y) - radiusOf(i)
+                if (miss < 2.5 && miss < best) { best = miss; lock = i }
             })
-            if (lock < 0) { state.aim.copy(ship.position); state.aim.z -= 40 }
         } else {
             raycaster.setFromCamera(pointer, camera)
             raycaster.ray.intersectPlane(state.plane, state.aim)
@@ -291,9 +299,10 @@ function World({ weapon, setWeapon, addScore, damage, over, controls }) {
         reticle.current.scale.setScalar(lock >= 0 ? radiusOf(lock) + 0.4 : 1)
         reticle.current.material.color.set(lock >= 0 ? '#f87171' : '#7dd3fc')
 
-        // fire
+        // fire: manual (Space/click/daayen analog) + AUTO (aim par dushman aaye to khud)
         cooldown.current -= dt
-        if ((k.Space || k.Mouse || (isTouch && controls.current.fire)) && cooldown.current <= 0) {
+        const manualFire = k.Space || k.Mouse || (isTouch && controls.current.fire)
+        if ((manualFire || lock >= 0) && cooldown.current <= 0) {
             const i = state.bullets.findIndex((b) => b.w === weapon && !b.active)
             if (i >= 0) {
                 const b = state.bullets[i]
@@ -493,7 +502,7 @@ function World({ weapon, setWeapon, addScore, damage, over, controls }) {
     return (
         <>
             <group ref={player}>
-                <Model url={PLAYER} size={4.2} rotation={[0, Math.PI, 0]} animate />
+                <Model url={shipUrl} size={4.2} rotation={[0, Math.PI, 0]} animate />
             </group>
 
             {ENEMIES.map((e, i) => (
@@ -550,12 +559,14 @@ const RADIUS = 56 // analog ka daayra (px)
 
 function TouchControls({ controls, weapon, setWeapon }) {
     const zone = useRef()
-    const base = useRef()
-    const knob = useRef()
-    const ids = useRef({ move: null, fire: null })
+    const moveBase = useRef()
+    const moveKnob = useRef()
+    const aimBase = useRef()
+    const aimKnob = useRef()
+    const ids = useRef({ move: null, aim: null })
     const [firing, setFiring] = useState(false)
 
-    const drag = (e) => {
+    const drag = (e, base, knob, apply) => {
         // analog fixed rehta hai: ungli ka base-center se vector hi input hai
         const r = base.current.getBoundingClientRect()
         let dx = e.clientX - (r.left + r.width / 2)
@@ -564,43 +575,58 @@ function TouchControls({ controls, weapon, setWeapon }) {
         if (len > RADIUS) { dx = (dx / len) * RADIUS; dy = (dy / len) * RADIUS }
         knob.current.style.transform = `translate(${dx}px, ${dy}px)`
         const dead = (v) => (Math.abs(v) < 0.14 ? 0 : v) // halka kantaal (deadzone)
-        controls.current.joyX = dead(dx / RADIUS)
-        controls.current.joyY = dead(-dy / RADIUS) // screen ka upar = ship ka upar
+        apply(dead(dx / RADIUS), dead(-dy / RADIUS)) // screen ka upar = ship ka upar
     }
+
+    const moveStick = (e) =>
+        drag(e, moveBase, moveKnob, (x, y) => {
+            controls.current.joyX = x
+            controls.current.joyY = y
+        })
+    const aimStick = (e) =>
+        drag(e, aimBase, aimKnob, (x, y) => {
+            controls.current.aimX = x
+            controls.current.aimY = y
+        })
 
     const start = (e) => {
         const half = window.innerWidth / 2
         if (e.clientX < half && ids.current.move === null) {
             ids.current.move = e.pointerId
-            drag(e)
+            moveStick(e)
             zone.current.setPointerCapture(e.pointerId)
-        } else if (e.clientX >= half && ids.current.fire === null) {
-            ids.current.fire = e.pointerId
+        } else if (e.clientX >= half && ids.current.aim === null) {
+            ids.current.aim = e.pointerId
             controls.current.fire = true
             setFiring(true)
+            aimStick(e)
+            zone.current.setPointerCapture(e.pointerId)
         }
     }
     const move = (e) => {
-        if (e.pointerId !== ids.current.move) return
-        drag(e)
+        if (e.pointerId === ids.current.move) moveStick(e)
+        if (e.pointerId === ids.current.aim) aimStick(e)
     }
     const end = (e) => {
         if (e.pointerId === ids.current.move) {
             ids.current.move = null
             controls.current.joyX = 0
             controls.current.joyY = 0
-            knob.current.style.transform = 'translate(0px, 0px)'
+            moveKnob.current.style.transform = 'translate(0px, 0px)'
         }
-        if (e.pointerId === ids.current.fire) {
-            ids.current.fire = null
+        if (e.pointerId === ids.current.aim) {
+            ids.current.aim = null
             controls.current.fire = false
+            controls.current.aimX = 0
+            controls.current.aimY = 0
             setFiring(false)
+            aimKnob.current.style.transform = 'translate(0px, 0px)'
         }
     }
 
     return (
         <>
-            {/* poora screen: baayen = analog, daayen = fire */}
+            {/* poora screen: baayen = move analog, daayen = aim/fire analog */}
             <div
                 ref={zone}
                 className="absolute inset-0"
@@ -610,9 +636,9 @@ function TouchControls({ controls, weapon, setWeapon }) {
                 onPointerUp={end}
                 onPointerCancel={end}
             />
-            {/* analog stick: neeche-baayen, hamesha dikhta hai */}
+            {/* move analog: neeche-baayen (neela), hamesha dikhta hai */}
             <div
-                ref={base}
+                ref={moveBase}
                 className="pointer-events-none absolute"
                 style={{
                     left: 'calc(1rem + env(safe-area-inset-left))',
@@ -627,28 +653,42 @@ function TouchControls({ controls, weapon, setWeapon }) {
                 <span className="absolute left-[3%] top-1/2 -translate-y-1/2 text-[10px] text-sky-400/60">◀</span>
                 <span className="absolute right-[3%] top-1/2 -translate-y-1/2 text-[10px] text-sky-400/60">▶</span>
                 <div
-                    ref={knob}
+                    ref={moveKnob}
                     className="absolute left-1/2 top-1/2 h-14 w-14 -ml-7 -mt-7 rounded-full border-2 border-sky-300/70 bg-sky-400/40"
                 />
             </div>
-            {/* fire button: neeche-daayen, dabane par roshan */}
+            {/* aim/fire analog: neeche-daayen (laal), 🎯 fire control */}
             <div
-                className={`pointer-events-none absolute flex items-center justify-center rounded-full border-2 transition-all ${firing ? 'scale-95 border-rose-300 bg-rose-500/60' : 'border-rose-500/60 bg-rose-500/20'
-                    }`}
+                ref={aimBase}
+                className="pointer-events-none absolute"
                 style={{
                     right: 'calc(1rem + env(safe-area-inset-right))',
                     bottom: 'calc(1.25rem + env(safe-area-inset-bottom))',
-                    width: 84, height: 84,
+                    width: RADIUS * 2, height: RADIUS * 2,
                 }}
             >
-                <span className="select-none text-3xl drop-shadow-[0_0_6px_rgba(244,63,94,0.8)]">🔥</span>
+                <div
+                    className={`absolute inset-0 rounded-full border-2 transition-colors ${firing ? 'border-rose-300 bg-rose-900/50' : 'border-rose-500/50 bg-slate-900/50'
+                        }`}
+                />
+                <div className="absolute inset-[20%] rounded-full border border-rose-400/25" />
+                <span className="absolute left-1/2 top-[3%] -translate-x-1/2 text-[9px] font-bold tracking-wide text-rose-400/70">
+                    FIRE
+                </span>
+                <div
+                    ref={aimKnob}
+                    className={`absolute left-1/2 top-1/2 flex h-14 w-14 -ml-7 -mt-7 items-center justify-center rounded-full border-2 transition-colors ${firing ? 'border-rose-200 bg-rose-500/70' : 'border-rose-400/70 bg-rose-500/30'
+                        }`}
+                >
+                    <span className="select-none text-xl drop-shadow-[0_0_6px_rgba(244,63,94,0.9)]">🎯</span>
+                </div>
             </div>
-            {/* weapon buttons: fire ke upar */}
+            {/* weapon buttons: aim analog ke upar */}
             <div
                 className="absolute flex flex-col gap-2"
                 style={{
                     right: 'calc(1rem + env(safe-area-inset-right))',
-                    bottom: 'calc(8.5rem + env(safe-area-inset-bottom))',
+                    bottom: 'calc(11rem + env(safe-area-inset-bottom))',
                 }}
             >
                 {WEAPONS.map((w, i) => (
@@ -669,16 +709,56 @@ function TouchControls({ controls, weapon, setWeapon }) {
     )
 }
 
-// start screen: title, best score, fullscreen+landscape option (phone), START
-function StartScreen({ best, onStart }) {
-    const [fs, setFs] = useState(true)
+// start screen ka preview: chuni hui ship dheere ghoomti hai
+function ShipSpin({ url, size = 3 }) {
+    const g = useRef()
+    useFrame((_, delta) => {
+        if (g.current) g.current.rotation.y += Math.min(delta, 0.05) * 0.9
+    })
     return (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black/70 p-6 text-white backdrop-blur-sm">
+        <group ref={g} rotation={[0.1, 0.6, 0]}>
+            <Model url={url} size={size} />
+        </group>
+    )
+}
+
+// start screen: title, best score, SHIP SELECTOR + 3D preview,
+// fullscreen+landscape option (phone), START - PC aur mobile dono par
+function StartScreen({ best, onStart, ship, setShip }) {
+    const [fs, setFs] = useState(true)
+    const selected = SHIPS.find((s) => s.id === ship) || SHIPS[0]
+    return (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 overflow-y-auto bg-black/70 p-4 text-white backdrop-blur-sm">
             <h1 className="text-center text-4xl font-black tracking-widest text-sky-300 drop-shadow-[0_0_14px_rgba(56,189,248,0.7)] sm:text-5xl">
                 STELLAR STRIKE
             </h1>
-            <p className="text-sm text-slate-300">3 weapons · 7 dushman · ek ship</p>
             {best > 0 && <p className="text-sm font-bold text-amber-300">Best: {best}</p>}
+            {/* chuni hui ship ka 3D preview - piche halka glow taaki dark ship bhi dikhe */}
+            <div className="h-28 w-44 rounded-xl bg-gradient-to-b from-sky-900/60 via-slate-900/60 to-transparent ring-1 ring-sky-400/20 sm:h-32 sm:w-56">
+                <Canvas dpr={1} camera={{ position: [0, 0.9, 4.6], fov: 40 }} gl={{ antialias: false, alpha: true }}>
+                    <ambientLight intensity={1.6} />
+                    <directionalLight position={[3, 5, 3]} intensity={2} />
+                    <directionalLight position={[0, 1, 5]} intensity={1.8} />
+                    <directionalLight position={[0, 2, -4]} intensity={1.4} color="#7dd3fc" />
+                    <ShipSpin url={selected.url} size={selected.preview} />
+                </Canvas>
+            </div>
+            {/* ship choose karo */}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+                {SHIPS.map((s) => (
+                    <button
+                        key={s.id}
+                        onClick={() => setShip(s.id)}
+                        className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-bold tracking-wide transition-transform active:scale-95 ${s.id === ship
+                                ? 'border border-sky-300/70 bg-sky-500/80 text-white shadow-lg shadow-sky-500/40'
+                                : 'border border-slate-500/50 bg-slate-800/70 text-slate-300'
+                            }`}
+                    >
+                        {s.id === ship ? '▶ ' : ''}{s.name}
+                    </button>
+                ))}
+            </div>
+            <p className="text-[11px] font-bold text-amber-300">{selected.name} · {selected.desc}</p>
             {isTouch && (
                 <label className="mt-1 flex items-center gap-2 text-sm text-slate-200">
                     <input
@@ -692,14 +772,14 @@ function StartScreen({ best, onStart }) {
             )}
             <button
                 onClick={() => onStart(fs)}
-                className="mt-3 cursor-pointer rounded-xl bg-sky-500 px-10 py-3 text-xl font-bold tracking-wider shadow-lg shadow-sky-500/50 transition-transform active:scale-95"
+                className="mt-2 cursor-pointer rounded-xl bg-sky-500 px-10 py-3 text-xl font-bold tracking-wider shadow-lg shadow-sky-500/50 transition-transform active:scale-95"
             >
                 ▶ START
             </button>
-            <p className="mt-4 max-w-xs text-center text-xs leading-relaxed text-slate-400">
+            <p className="mt-3 max-w-xs text-center text-xs leading-relaxed text-slate-400">
                 {isTouch
-                    ? 'Baayen analog se chalao · daayen side ya 🔥 button se fire · upar ke buttons se weapon'
-                    : 'WASD/Arrows: chalao · Mouse: nishana · Click/Space: fire · Shift: brake · 1/2/3: weapon'}
+                    ? 'Baayen analog: chalao · Daayen 🎯 analog: nishana + fire · aim par dushman aaye to khud fire'
+                    : 'WASD/Arrows: chalao · Mouse: nishana · Aim par dushman = AUTO FIRE · Shift: brake · 1/2/3: weapon'}
             </p>
             <p className="absolute bottom-2 left-1/2 w-full -translate-x-1/2 px-6 text-center text-[10px] leading-tight text-slate-500">
                 Models: “Space Ship” by Jom, “MET02 Meteor” by Hodisfut,
@@ -709,13 +789,25 @@ function StartScreen({ best, onStart }) {
     )
 }
 
-function Play({ restart, autoStart = false }) {
+function Play({ restart }) {
     const [weapon, setWeapon] = useState(0)
     const [score, setScore] = useState(0)
     const [health, setHealth] = useState(100)
     const [hint, setHint] = useState(true)
-    const [started, setStarted] = useState(autoStart)
-    const controls = useRef({ joyX: 0, joyY: 0, fire: false })
+    const [started, setStarted] = useState(false)
+    const controls = useRef({ joyX: 0, joyY: 0, aimX: 0, aimY: 0, fire: false })
+    // chuni hui ship yaad rehti hai - game over ke baad start screen par badal sakte ho
+    const [ship, setShip] = useState(() => {
+        try {
+            const id = localStorage.getItem('ship-choice')
+            return SHIPS.some((s) => s.id === id) ? id : 'xj6'
+        } catch { return 'xj6' }
+    })
+    const chooseShip = (id) => {
+        setShip(id)
+        try { localStorage.setItem('ship-choice', id) } catch { /* private mode */ }
+    }
+    const shipUrl = (SHIPS.find((s) => s.id === ship) || SHIPS[0]).url
     const [best, setBest] = useState(() => {
         try { return Number(localStorage.getItem('best-score')) || 0 } catch { return 0 }
     })
@@ -783,6 +875,7 @@ function Play({ restart, autoStart = false }) {
                         damage={hurt}
                         over={over}
                         controls={controls}
+                        shipUrl={shipUrl}
                     />
                 )}
             </Canvas>
@@ -810,7 +903,9 @@ function Play({ restart, autoStart = false }) {
                         </div>
                         <p className="mt-1 text-sm text-sky-300">{weapon + 1}. {WEAPONS[weapon].name}</p>
                         <p className="mt-1 text-xs text-slate-400">
-                            {isTouch ? 'Baayen: analog · Daayen: fire · Buttons: weapon' : 'WASD/Arrows · Mouse · Click/Space: fire · Shift: brake · 1/2/3'}
+                            {isTouch
+                                ? 'Baayen: analog · Daayen 🎯: fire · Aim par dushman = auto fire'
+                                : 'WASD/Arrows · Mouse: nishana · Aim par dushman = auto fire · 1/2/3'}
                         </p>
                     </div>
 
@@ -829,14 +924,16 @@ function Play({ restart, autoStart = false }) {
                     )}
 
                     {hint && (
-                        <p className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-lg bg-black/50 px-4 py-2 text-center text-sm text-sky-200">
-                            {isTouch ? 'Analog se chalao · 🔥 ya daayen se fire' : 'Mouse se nishana · Click ya Space se fire'}
+                        <p className="pointer-events-none absolute left-1/2 top-[12%] -translate-x-1/2 rounded-lg bg-black/50 px-4 py-2 text-center text-sm text-sky-200">
+                            {isTouch
+                                ? 'Baayen analog se chalao · daayen 🎯 analog se nishana + fire'
+                                : 'Mouse se nishana lagao · dushman aim par aaye to khud fire'}
                         </p>
                     )}
                 </>
             )}
 
-            {!started && <StartScreen best={best} onStart={start} />}
+            {!started && <StartScreen best={best} onStart={start} ship={ship} setShip={chooseShip} />}
 
             {over && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/70 text-white">
@@ -844,8 +941,9 @@ function Play({ restart, autoStart = false }) {
                     <p className="mt-2">Score: {score}</p>
                     <p className="text-sm text-slate-400">Best: {best}</p>
                     <button onClick={restart} className="mt-4 cursor-pointer rounded bg-sky-500 px-6 py-2 font-bold">
-                        Dobara khelo
+                        ◀ Dobara khelo
                     </button>
+                    <p className="mt-2 text-xs text-slate-400">Start screen par ship bhi badal sakte ho</p>
                 </div>
             )}
 
@@ -860,7 +958,11 @@ function Play({ restart, autoStart = false }) {
     )
 }
 
-const FILES = [PLAYER, GUNSHIP, DROPSHIP, ROCK, BIG_ROCK, FAR_ROCK, ...WEAPONS.map((w) => w.url)]
+const FILES = [
+    ...SHIPS.map((s) => s.url), // teeno player ships (start screen ka selector)
+    DROPSHIP, ROCK, BIG_ROCK, FAR_ROCK,
+    ...WEAPONS.map((w) => w.url),
+]
 
 // file na ho to Vite index.html bhejta hai, is se pata chalta hai ke kaunsi file missing hai
 async function isMissing(url) {
@@ -888,7 +990,7 @@ export default function Game() {
     }, [missing])
 
     if (missing && missing.length === 0)
-        return <Play key={run} autoStart={run > 0} restart={() => setRun((r) => r + 1)} />
+        return <Play key={run} restart={() => setRun((r) => r + 1)} />
 
     return (
         <div className="h-screen w-screen bg-slate-950 p-8 text-white" style={{ height: '100dvh' }}>
