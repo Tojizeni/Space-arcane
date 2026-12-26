@@ -28,26 +28,47 @@ const WEAPONS = [
     { name: 'Ion Vortex', url: M + 'laser_ion.glb', cooldown: 0.35, speed: 60, damage: 2, size: 6.5, pierce: false },
     { name: 'Void Reaper', url: M + 'laser_void.glb', cooldown: 0.8, speed: 45, damage: 4, size: 7, pierce: true },
 ]
-const POOL = 6
+const POOL = 8
 
-const ENEMIES = [
-    { url: GUNSHIP, size: 4, hp: 2, speed: 13, start: [-4, 0, -30], kind: 'hunter' },
-    { url: GUNSHIP, size: 4, hp: 2, speed: 13, start: [3, 1, -60], kind: 'shooter' },
-    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, start: [4, -1, -45], rotation: [-0.35, 0, 0], kind: 'shooter' },
-    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, start: [-2, 2, -75], rotation: [-0.35, 0, 0], kind: 'strafer' },
-    // nayi 4 dushman ships - ab aasmaan me ek waqt par 8 ships
-    { url: GUNSHIP, size: 4, hp: 2, speed: 13, start: [-6, 1, -50], kind: 'shooter' },
-    { url: GUNSHIP, size: 4, hp: 2, speed: 13, start: [6, -1, -65], kind: 'strafer' },
-    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, start: [-3, -2, -85], rotation: [-0.35, 0, 0], kind: 'hunter' },
-    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, start: [5, 2, -95], rotation: [-0.35, 0, 0], kind: 'shooter' },
-    { url: ROCK, size: 2.4, hp: 2, speed: 16, spin: 1.2, start: [1, -2, -40] },
-    { url: ROCK, size: 1.8, hp: 1, speed: 19, spin: 2, start: [-5, 2, -55] },
-    { url: BIG_ROCK, size: 5, hp: 6, speed: 8, spin: 0.4, start: [5, 1, -80] },
-    { url: ROCK, size: 2, hp: 1, speed: 22, spin: 2.4, start: [-6, -1, -70] }, // tez naya rock
+// dushman ships (8) - mobile par itni hi rehti hain (wahan pehle se mushkil hai)
+const FOE_SHIPS = [
+    { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'hunter' },
+    { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'shooter' },
+    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, rotation: [-0.35, 0, 0], kind: 'shooter' },
+    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, rotation: [-0.35, 0, 0], kind: 'strafer' },
+    { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'shooter' },
+    { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'strafer' },
+    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, rotation: [-0.35, 0, 0], kind: 'hunter' },
+    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, rotation: [-0.35, 0, 0], kind: 'shooter' },
 ]
+// PC par 4 EXTRA ships - wahan mouse se door se snipe karna asaan hai,
+// is liye ships kam nazar aati thin. Ab 12!
+const PC_SHIPS = [
+    { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'shooter' },
+    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, rotation: [-0.35, 0, 0], kind: 'strafer' },
+    { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'hunter' },
+    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, rotation: [-0.35, 0, 0], kind: 'shooter' },
+]
+const ROCKS = [
+    { url: ROCK, size: 2.4, hp: 2, speed: 16, spin: 1.2 },
+    { url: ROCK, size: 1.8, hp: 1, speed: 19, spin: 2 },
+    { url: BIG_ROCK, size: 5, hp: 6, speed: 8, spin: 0.4 },
+    { url: ROCK, size: 2, hp: 1, speed: 22, spin: 2.4 }, // tez rock
+]
+const ENEMIES = [...FOE_SHIPS, ...(isTouch ? [] : PC_SHIPS), ...ROCKS]
+
+// ek waqt par jitni ships, utni lanes -15 se +15 tak phailti hain
+// (poora screen cover - kinaron se flanking attack jaisa lagta hai)
+const SHIP_COUNT = ENEMIES.filter((e) => e.kind).length
+const LANES = Array.from({ length: SHIP_COUNT }, (_, i) => -15 + (30 * i) / (SHIP_COUNT - 1))
+// shuru me stagger: -35 se -114 tak phaile hue
+const START_Z = ENEMIES.map((_, i) => -35 - ((i * 37) % 80))
 
 const LIMIT_X = 10
 const LIMIT_Y = 5
+// dushman ka raasta player se kaafi BROAD hai - kinaron se bahar tak sweep karti hain
+const ENEMY_X = 16
+const ENEMY_Y = 8
 const random = (min, max) => min + Math.random() * (max - min)
 
 // model ko center karta hai, tay size deta hai, lights hatata hai
@@ -140,8 +161,6 @@ function BackgroundRocks({ count = isTouch ? 24 : 45 }) {
     return <instancedMesh ref={mesh} args={[geometry, material, count]} frustumCulled={false} />
 }
 
-const START_Z = [-55, -70, -62, -80, -50, -65, -85, -95, -45, -90, -110, -60]
-const LANES = [-7.5, -2.5, 2.5, 7.5, -5, 5, -0.5, 0.5] // har ship ki apni lane (8 ships)
 const FORWARD = new Vector3(0, 0, -1)
 const radiusOf = (i) => ENEMIES[i].size * 0.4
 const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v))
@@ -356,18 +375,19 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
                         s.dodge = 1.5 // lagataar nahi bach sakti
                         if (Math.random() < 0.6) {
                             const away = p.x >= bullets.current[threat].position.x ? 1 : -1
-                            s.steer = Math.abs(p.x + away * 3) > LIMIT_X ? -away : away
-                            s.vx = s.steer * 9
+                            s.steer = Math.abs(p.x + away * 3) > ENEMY_X ? -away : away
+                            s.vx = s.steer * 12
                             // upar ya neeche bhi nikalti hai
                             const up = p.y >= bullets.current[threat].position.y ? 1 : -1
-                            s.steerY = Math.abs(p.y + up * 2) > LIMIT_Y ? -up : up
-                            s.vy = s.steerY * 6
+                            s.steerY = Math.abs(p.y + up * 2) > ENEMY_Y ? -up : up
+                            s.vy = s.steerY * 8
                             s.next = 0.8
                         }
                     }
                 }
-                s.vx += (s.steer * 4 - s.vx) * 2.5 * dt
-                s.vy += (s.steerY * 3 - s.vy) * 2.5 * dt
+                // broad path: tez lateral sweep - poora aasmaan cross karti hain
+                s.vx += (s.steer * 7 - s.vx) * 2.5 * dt
+                s.vy += (s.steerY * 5 - s.vy) * 2.5 * dt
 
                 if (e.kind === 'shooter' && p.z < -10) {
                     if (p.z >= s.holdZ && s.hold > 0) { targetVz = 0; s.hold -= dt }
@@ -408,8 +428,8 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
             p.x += s.vx * dt
             p.y += s.vy * dt
             p.z += s.vz * dt
-            if (e.kind && Math.abs(p.x) > LIMIT_X) { p.x = clamp(p.x, LIMIT_X); s.vx *= -0.5; s.steer = -Math.sign(p.x) }
-            if (e.kind && Math.abs(p.y) > LIMIT_Y) { p.y = clamp(p.y, LIMIT_Y); s.vy *= -0.5; s.steerY = -Math.sign(p.y) }
+            if (e.kind && Math.abs(p.x) > ENEMY_X) { p.x = clamp(p.x, ENEMY_X); s.vx *= -0.5; s.steer = -Math.sign(p.x) }
+            if (e.kind && Math.abs(p.y) > ENEMY_Y) { p.y = clamp(p.y, ENEMY_Y); s.vy *= -0.5; s.steerY = -Math.sign(p.y) }
             if (e.spin) {
                 enemy.children[0].rotation.x += e.spin * dt
                 enemy.children[0].rotation.y += e.spin * 0.7 * dt
