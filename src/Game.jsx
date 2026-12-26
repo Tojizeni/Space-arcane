@@ -30,7 +30,7 @@ const WEAPONS = [
 ]
 const POOL = 8
 
-// dushman ships (8) - mobile par itni hi rehti hain (wahan pehle se mushkil hai)
+// dushman ships (7) - mobile par itni hi rehti hain
 const FOE_SHIPS = [
     { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'hunter' },
     { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'shooter' },
@@ -39,15 +39,11 @@ const FOE_SHIPS = [
     { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'shooter' },
     { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'strafer' },
     { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, rotation: [-0.35, 0, 0], kind: 'hunter' },
-    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, rotation: [-0.35, 0, 0], kind: 'shooter' },
 ]
-// PC par 4 EXTRA ships - wahan mouse se door se snipe karna asaan hai,
-// is liye ships kam nazar aati thin. Ab 12!
+// PC par 2 EXTRA ships - wahan mouse se snipe karna asaan hota hai (total 10)
 const PC_SHIPS = [
     { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'shooter' },
     { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, rotation: [-0.35, 0, 0], kind: 'strafer' },
-    { url: GUNSHIP, size: 4, hp: 2, speed: 13, kind: 'hunter' },
-    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, rotation: [-0.35, 0, 0], kind: 'shooter' },
 ]
 const ROCKS = [
     { url: ROCK, size: 2.4, hp: 2, speed: 16, spin: 1.2 },
@@ -209,7 +205,7 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
             steerY: 0, // -1 neeche, 0 seedha, 1 upar
             next: random(0.5, 2),
             dodge: 0,
-            fire: random(1.2, 2.4), // itni der baad pehla burst (jaldi)
+            fire: random(1.6, 3.0), // itni der baad pehla burst (thora rest)
             burst: 0, // is burst me bache hue shots
             bt: 0, // agle burst shot tak waqt
             hold: random(4, 7),
@@ -218,11 +214,12 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
         if (ship) s.vx = s.vy = 0
         s.vz = s.speed
         // meteor ship ki taraf phenka jata hai, phir seedha behta hai
+        // (khula scatter - aksar bagair lagte nikal jata hai)
         if (!ENEMIES[i].kind && player.current) {
             const time = -z / s.speed
             const p = enemies.current[i].position
-            s.vx = (player.current.position.x - p.x) / time + random(-1.5, 1.5)
-            s.vy = (player.current.position.y - p.y) / time + random(-1, 1)
+            s.vx = (player.current.position.x - p.x) / time + random(-3.5, 3.5)
+            s.vy = (player.current.position.y - p.y) / time + random(-2.5, 2.5)
         }
         s.life += 1 // purane lock wali laser naye enemy ka peecha na kare
         state.bullets.forEach((b) => b.hit.delete(i))
@@ -355,11 +352,12 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
             let targetVz = s.speed
             if (e.kind) {
                 // thori thori der baad: seedha, left ya right
+                // (lamba interval = lambi, saaf dikhne wali left-right sweeps)
                 s.next -= dt
                 if (s.next <= 0) {
                     s.steer = Math.floor(random(-1, 2))
                     s.steerY = Math.floor(random(-1, 2)) // dono saath = diagonal
-                    s.next = random(1.2, 2.5)
+                    s.next = random(2.5, 4.5)
                 }
 
                 // aapki laser aati dekh kar bachne ki koshish
@@ -376,18 +374,19 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
                         if (Math.random() < 0.6) {
                             const away = p.x >= bullets.current[threat].position.x ? 1 : -1
                             s.steer = Math.abs(p.x + away * 3) > ENEMY_X ? -away : away
-                            s.vx = s.steer * 12
+                            s.vx = s.steer * 10
                             // upar ya neeche bhi nikalti hai
                             const up = p.y >= bullets.current[threat].position.y ? 1 : -1
                             s.steerY = Math.abs(p.y + up * 2) > ENEMY_Y ? -up : up
-                            s.vy = s.steerY * 8
-                            s.next = 0.8
+                            s.vy = s.steerY * 6
+                            s.next = 1.2
                         }
                     }
                 }
                 // broad path: tez lateral sweep - poora aasmaan cross karti hain
-                s.vx += (s.steer * 7 - s.vx) * 2.5 * dt
-                s.vy += (s.steerY * 5 - s.vy) * 2.5 * dt
+                // (halka lerp = smooth glide, jhatke nahi)
+                s.vx += (s.steer * 7 - s.vx) * 1.8 * dt
+                s.vy += (s.steerY * 4 - s.vy) * 1.8 * dt
 
                 if (e.kind === 'shooter' && p.z < -10) {
                     if (p.z >= s.holdZ && s.hold > 0) { targetVz = 0; s.hold -= dt }
@@ -403,13 +402,13 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
                                 s.burst -= 1
                                 const shot = state.shots[j]
                                 shots.current[j].position.copy(p)
-                                // aage ka behtar andaza (lead 0.85) + halki si bhatak
-                                // - tez bolts (33) to kam waqt milta hai bachne ka
-                                const time = p.distanceTo(ship.position) / 33
+                                // thora andaza (lead 0.75) + thori bhatak (spread)
+                                // - balanced: challenge bhi, bachne ka mauka bhi
+                                const time = p.distanceTo(ship.position) / 31
                                 shot.velocity.copy(ship.position)
-                                    .addScaledVector(v, time * 0.85)
-                                    .add(state.spread.set(random(-0.7, 0.7), random(-0.5, 0.5), 0))
-                                shot.velocity.sub(p).setLength(33)
+                                    .addScaledVector(v, time * 0.75)
+                                    .add(state.spread.set(random(-1.0, 1.0), random(-0.7, 0.7), 0))
+                                shot.velocity.sub(p).setLength(31)
                                 shot.active = true
                             }
                             // pool full? agli frame phir try karega - shot loss nahi
@@ -417,8 +416,8 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
                     } else {
                         s.fire -= dt
                         if (s.fire <= 0) {
-                            s.fire = random(1.6, 2.8) // chhota break - lagataar pressure
-                            s.burst = Math.random() < 0.35 ? 5 : 4
+                            s.fire = random(2.6, 4.0) // theek-thaak break - fair game
+                            s.burst = Math.random() < 0.25 ? 4 : 3
                             s.bt = 0
                         }
                     }
@@ -442,9 +441,9 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
             if (state.safe <= 0 && p.distanceTo(ship.position) < radiusOf(i) + 1.4) {
                 v.x += (ship.position.x - p.x || 1) * 8
                 v.y += (ship.position.y - p.y) * 8
-                state.safe = 1.2
+                state.safe = 1.5 // takkar ke baad theek-thaak rest
                 explode(p, e.size)
-                damage(Math.round(e.size * 5))
+                damage(Math.round(e.size * 4)) // takkar ka lagtar kam
                 respawn(i)
             } else if (p.z > 15) respawn(i)
         })
@@ -486,9 +485,9 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
                 state.path.closestPointToPoint(ship.position, true, state.closest)
                 if (state.safe <= 0 && state.closest.distanceTo(ship.position) < 1.2) {
                     v.addScaledVector(shot.velocity, 0.15)
-                    state.safe = 0.7 // thora kam rest - zyada pressure
+                    state.safe = 1.0 // poora second rest - bachne ka fair mauka
                     explode(ball.position, 1)
-                    damage(8)
+                    damage(6)
                     shot.active = false
                 }
                 if (ball.position.z > 15) shot.active = false
@@ -601,7 +600,7 @@ function ResponsiveCamera() {
     const camera = useThree((s) => s.camera)
     const size = useThree((s) => s.size)
     useEffect(() => {
-        camera.fov = size.height >= size.width ? 76 : 62
+        camera.fov = size.height >= size.width ? 76 : 66
         camera.updateProjectionMatrix()
     }, [camera, size])
     return null
@@ -959,7 +958,7 @@ function Play({ restart }) {
                 <Canvas
                     dpr={isTouch ? Math.min(window.devicePixelRatio || 1, 1.5) : 1}
                     gl={{ antialias: false, alpha: false, powerPreference: 'high-performance' }}
-                    camera={{ position: [0, 4.5, 12], fov: 62, far: 400 }}
+                    camera={{ position: [0, 4.5, 12], fov: 66, far: 400 }}
                     onCreated={({ camera }) => camera.lookAt(0, 0, -12)}
                 >
                     <color attach="background" args={['#020617']} />
