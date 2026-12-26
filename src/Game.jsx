@@ -723,68 +723,89 @@ function ShipSpin({ url, size = 3 }) {
 }
 
 // start screen: title, best score, SHIP SELECTOR + 3D preview,
-// fullscreen+landscape option (phone), START - PC aur mobile dono par
+// fullscreen+landscape option (phone), START - PC aur mobile dono par.
+// touchAction: 'pan-y' => chhote/landscape phone par screen scroll hota hai,
+// warna START button neeche atak jaata tha (root ka touch-action none tha)
 function StartScreen({ best, onStart, ship, setShip }) {
     const [fs, setFs] = useState(true)
     const selected = SHIPS.find((s) => s.id === ship) || SHIPS[0]
+    // pointerdown se turant select - phone par click ka wait nahi
+    const pick = (e, id) => {
+        if (e.button) return // sirf left-click / touch
+        e.preventDefault()
+        e.stopPropagation()
+        setShip(id)
+    }
     return (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 overflow-y-auto bg-black/70 p-4 text-white backdrop-blur-sm">
-            <h1 className="text-center text-4xl font-black tracking-widest text-sky-300 drop-shadow-[0_0_14px_rgba(56,189,248,0.7)] sm:text-5xl">
-                STELLAR STRIKE
-            </h1>
-            {best > 0 && <p className="text-sm font-bold text-amber-300">Best: {best}</p>}
-            {/* chuni hui ship ka 3D preview - piche halka glow taaki dark ship bhi dikhe */}
-            <div className="h-28 w-44 rounded-xl bg-gradient-to-b from-sky-900/60 via-slate-900/60 to-transparent ring-1 ring-sky-400/20 sm:h-32 sm:w-56">
-                <Canvas dpr={1} camera={{ position: [0, 0.9, 4.6], fov: 40 }} gl={{ antialias: false, alpha: true }}>
-                    <ambientLight intensity={1.6} />
-                    <directionalLight position={[3, 5, 3]} intensity={2} />
-                    <directionalLight position={[0, 1, 5]} intensity={1.8} />
-                    <directionalLight position={[0, 2, -4]} intensity={1.4} color="#7dd3fc" />
-                    <ShipSpin url={selected.url} size={selected.preview} />
-                </Canvas>
+        <div
+            className="absolute inset-0 z-20 overflow-y-auto overscroll-contain bg-black/70 p-4 text-white backdrop-blur-sm"
+            style={{ touchAction: 'pan-y' }}
+        >
+            <div className="flex min-h-full flex-col items-center justify-center gap-2 py-3 pb-6">
+                <h1 className="text-center text-3xl font-black tracking-widest text-sky-300 drop-shadow-[0_0_14px_rgba(56,189,248,0.7)] sm:text-5xl">
+                    STELLAR STRIKE
+                </h1>
+                {best > 0 && <p className="text-sm font-bold text-amber-300">Best: {best}</p>}
+                {/* chuni hui ship ka 3D preview - piche halka glow taaki dark ship bhi dikhe */}
+                <div className="h-24 w-40 shrink-0 rounded-xl bg-gradient-to-b from-sky-900/60 via-slate-900/60 to-transparent ring-1 ring-sky-400/20 sm:h-32 sm:w-56">
+                    <Canvas dpr={1} camera={{ position: [0, 0.9, 4.6], fov: 40 }} gl={{ antialias: false, alpha: true }}>
+                        <ambientLight intensity={1.6} />
+                        <directionalLight position={[3, 5, 3]} intensity={2} />
+                        <directionalLight position={[0, 1, 5]} intensity={1.8} />
+                        <directionalLight position={[0, 2, -4]} intensity={1.4} color="#7dd3fc" />
+                        <ShipSpin url={selected.url} size={selected.preview} />
+                    </Canvas>
+                </div>
+                {/* ship choose karo - bade buttons, ek tap me turant select */}
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                    {SHIPS.map((s) => {
+                        const on = s.id === ship
+                        return (
+                            <button
+                                key={s.id}
+                                onPointerDown={(e) => pick(e, s.id)}
+                                className={`select-none rounded-xl border px-4 py-3 text-sm font-bold tracking-wide transition-all active:scale-95 ${on
+                                        ? 'border-2 border-sky-300 bg-sky-500/90 text-white shadow-lg shadow-sky-500/50'
+                                        : 'border border-slate-500/60 bg-slate-800/70 text-slate-300 active:border-sky-400'
+                                    }`}
+                            >
+                                {on ? '✔ ' : ''}{s.name}
+                            </button>
+                        )
+                    })}
+                </div>
+                <p className="text-[11px] font-bold text-amber-300">{selected.name} · {selected.desc}</p>
+                {isTouch && (
+                    <label className="flex items-center gap-2 text-sm text-slate-200">
+                        <input
+                            type="checkbox"
+                            checked={fs}
+                            onChange={(e) => setFs(e.target.checked)}
+                            className="h-5 w-5 accent-sky-400"
+                        />
+                        Fullscreen landscape me khelo
+                    </label>
+                )}
+                <button
+                    onPointerDown={(e) => {
+                        if (e.button) return
+                        e.preventDefault()
+                        onStart(fs)
+                    }}
+                    className="mt-1 select-none rounded-2xl bg-sky-500 px-12 py-4 text-2xl font-black tracking-wider shadow-lg shadow-sky-500/50 transition-all active:scale-95"
+                >
+                    ▶ START
+                </button>
+                <p className="mt-2 max-w-xs text-center text-xs leading-relaxed text-slate-400">
+                    {isTouch
+                        ? 'Baayen analog: chalao · Daayen 🎯 analog: nishana + fire · aim par dushman aaye to khud fire'
+                        : 'WASD/Arrows: chalao · Mouse: nishana · Aim par dushman = AUTO FIRE · Shift: brake · 1/2/3: weapon'}
+                </p>
+                <p className="mt-1 px-6 text-center text-[10px] leading-tight text-slate-500">
+                    Models: “Space Ship” by Jom, “MET02 Meteor” by Hodisfut,
+                    “Meteor” by Maxim Mavrichev (CC BY 4.0, Sketchfab) · “XJ-6 Airspeeder” (Star Wars Hunters)
+                </p>
             </div>
-            {/* ship choose karo */}
-            <div className="flex flex-wrap items-center justify-center gap-2">
-                {SHIPS.map((s) => (
-                    <button
-                        key={s.id}
-                        onClick={() => setShip(s.id)}
-                        className={`cursor-pointer rounded-lg px-3 py-2 text-xs font-bold tracking-wide transition-transform active:scale-95 ${s.id === ship
-                                ? 'border border-sky-300/70 bg-sky-500/80 text-white shadow-lg shadow-sky-500/40'
-                                : 'border border-slate-500/50 bg-slate-800/70 text-slate-300'
-                            }`}
-                    >
-                        {s.id === ship ? '▶ ' : ''}{s.name}
-                    </button>
-                ))}
-            </div>
-            <p className="text-[11px] font-bold text-amber-300">{selected.name} · {selected.desc}</p>
-            {isTouch && (
-                <label className="mt-1 flex items-center gap-2 text-sm text-slate-200">
-                    <input
-                        type="checkbox"
-                        checked={fs}
-                        onChange={(e) => setFs(e.target.checked)}
-                        className="h-4 w-4 accent-sky-400"
-                    />
-                    Fullscreen landscape me khelo
-                </label>
-            )}
-            <button
-                onClick={() => onStart(fs)}
-                className="mt-2 cursor-pointer rounded-xl bg-sky-500 px-10 py-3 text-xl font-bold tracking-wider shadow-lg shadow-sky-500/50 transition-transform active:scale-95"
-            >
-                ▶ START
-            </button>
-            <p className="mt-3 max-w-xs text-center text-xs leading-relaxed text-slate-400">
-                {isTouch
-                    ? 'Baayen analog: chalao · Daayen 🎯 analog: nishana + fire · aim par dushman aaye to khud fire'
-                    : 'WASD/Arrows: chalao · Mouse: nishana · Aim par dushman = AUTO FIRE · Shift: brake · 1/2/3: weapon'}
-            </p>
-            <p className="absolute bottom-2 left-1/2 w-full -translate-x-1/2 px-6 text-center text-[10px] leading-tight text-slate-500">
-                Models: “Space Ship” by Jom, “MET02 Meteor” by Hodisfut,
-                “Meteor” by Maxim Mavrichev (CC BY 4.0, Sketchfab) · “XJ-6 Airspeeder” (Star Wars Hunters)
-            </p>
         </div>
     )
 }
@@ -850,7 +871,7 @@ function Play({ restart }) {
     return (
         <div
             className="relative h-screen w-screen cursor-crosshair select-none"
-            style={{ height: '100dvh', touchAction: 'none' }}
+            style={{ height: '100dvh' }}
             onContextMenu={(e) => e.preventDefault()}
         >
             <style>{`html,body{overscroll-behavior:none} *{-webkit-tap-highlight-color:transparent}`}</style>
@@ -902,11 +923,12 @@ function Play({ restart }) {
                             />
                         </div>
                         <p className="mt-1 text-sm text-sky-300">{weapon + 1}. {WEAPONS[weapon].name}</p>
-                        <p className="mt-1 text-xs text-slate-400">
-                            {isTouch
-                                ? 'Baayen: analog · Daayen 🎯: fire · Aim par dushman = auto fire'
-                                : 'WASD/Arrows · Mouse: nishana · Aim par dushman = auto fire · 1/2/3'}
-                        </p>
+                        {/* phone par ye line tutorial toast ke neeche atak jaati thi - desktop hi dikha do */}
+                        {!isTouch && (
+                            <p className="mt-1 text-xs text-slate-400">
+                                WASD/Arrows · Mouse: nishana · Aim par dushman = auto fire · 1/2/3
+                            </p>
+                        )}
                     </div>
 
                     {/* fullscreen toggle (phone) */}
@@ -924,7 +946,7 @@ function Play({ restart }) {
                     )}
 
                     {hint && (
-                        <p className="pointer-events-none absolute left-1/2 top-[12%] -translate-x-1/2 rounded-lg bg-black/50 px-4 py-2 text-center text-sm text-sky-200">
+                        <p className="pointer-events-none absolute left-1/2 top-[12%] max-w-[85vw] -translate-x-1/2 rounded-lg bg-black/50 px-4 py-2 text-center text-sm leading-snug text-sky-200">
                             {isTouch
                                 ? 'Baayen analog se chalao · daayen 🎯 analog se nishana + fire'
                                 : 'Mouse se nishana lagao · dushman aim par aaye to khud fire'}
