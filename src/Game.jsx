@@ -156,6 +156,7 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
         shots: Array.from({ length: 16 }, () => ({ active: false, velocity: new Vector3() })),
         aim: new Vector3(),
         toTarget: new Vector3(),
+        spread: new Vector3(),
         closest: new Vector3(),
         previous: new Vector3(),
         path: new Line3(),
@@ -183,7 +184,9 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
             steerY: 0, // -1 neeche, 0 seedha, 1 upar
             next: random(0.5, 2),
             dodge: 0,
-            fire: random(2, 4),
+            fire: random(1.5, 3), // itni der baad pehla burst
+            burst: 0, // is burst me bache hue shots
+            bt: 0, // agle burst shot tak waqt
             hold: random(4, 7),
             holdZ: random(-45, -30),
         })
@@ -362,18 +365,34 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
 
                 if (e.kind === 'shooter' && p.z < -10) {
                     if (p.z >= s.holdZ && s.hold > 0) { targetVz = 0; s.hold -= dt }
-                    s.fire -= dt
-                    if (s.fire <= 0 && p.z > -65) {
-                        s.fire = random(3, 5)
-                        const j = state.shots.findIndex((shot) => !shot.active)
-                        if (j >= 0) {
-                            const shot = state.shots[j]
-                            shots.current[j].position.copy(p)
-                            // thora aage ka andaza laga kar fire
-                            const time = p.distanceTo(ship.position) / 32
-                            shot.velocity.copy(ship.position).addScaledVector(v, time * 0.6)
-                            shot.velocity.sub(p).setLength(32)
-                            shot.active = true
+                }
+                // LASER BEAM: har dushman ship burst fire karti hai (jaise player karta hai)
+                if (e.kind && p.z < -8 && p.z > -70) {
+                    if (s.burst > 0) {
+                        s.bt -= dt
+                        if (s.bt <= 0) {
+                            s.bt = 0.12 // burst ke shots ek dum baad-baad
+                            s.burst -= 1
+                            const j = state.shots.findIndex((shot) => !shot.active)
+                            if (j >= 0) {
+                                const shot = state.shots[j]
+                                shots.current[j].position.copy(p)
+                                // thora aage ka andaza laga kar fire + thori bhatak
+                                // (spread) taaki bacha ja sake
+                                const time = p.distanceTo(ship.position) / 30
+                                shot.velocity.copy(ship.position)
+                                    .addScaledVector(v, time * 0.6)
+                                    .add(state.spread.set(random(-1.6, 1.6), random(-1.2, 1.2), 0))
+                                shot.velocity.sub(p).setLength(30)
+                                shot.active = true
+                            }
+                        }
+                    } else {
+                        s.fire -= dt
+                        if (s.fire <= 0) {
+                            s.fire = random(2, 3.6) // break ke baad agla burst
+                            s.burst = Math.random() < 0.4 ? 4 : 3
+                            s.bt = 0
                         }
                     }
                 }
@@ -428,15 +447,17 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
             }
         }
 
-        // dushman ki fire
+        // dushman ki laser fire
         state.shots.forEach((shot, j) => {
             const ball = shots.current[j]
             if (shot.active) {
                 state.previous.copy(ball.position)
                 ball.position.addScaledVector(shot.velocity, dt)
+                // bolt apni raftaar ki taraf dekhe - seedhi laser jaisi dikhe
+                ball.quaternion.setFromUnitVectors(FORWARD, state.toTarget.copy(shot.velocity).normalize())
                 state.path.set(state.previous, ball.position)
                 state.path.closestPointToPoint(ship.position, true, state.closest)
-                if (state.safe <= 0 && state.closest.distanceTo(ship.position) < 1.4) {
+                if (state.safe <= 0 && state.closest.distanceTo(ship.position) < 1.2) {
                     v.addScaledVector(shot.velocity, 0.15)
                     state.safe = 0.8
                     explode(ball.position, 1)
@@ -520,10 +541,17 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
             ))}
 
             {state.shots.map((_, i) => (
-                <mesh key={i} ref={(el) => { shots.current[i] = el }} visible={false}>
-                    <sphereGeometry args={[0.4, 10, 10]} />
-                    <meshBasicMaterial color="#f43f5e" />
-                </mesh>
+                <group key={i} ref={(el) => { shots.current[i] = el }} visible={false}>
+                    {/* dushman ka laser bolt: garam core + laal glow */}
+                    <mesh>
+                        <boxGeometry args={[0.1, 0.1, 1.5]} />
+                        <meshBasicMaterial color="#fecdd3" />
+                    </mesh>
+                    <mesh>
+                        <boxGeometry args={[0.28, 0.28, 1.9]} />
+                        <meshBasicMaterial color="#f43f5e" transparent opacity={0.45} />
+                    </mesh>
+                </group>
             ))}
 
             <mesh ref={reticle}>
@@ -728,17 +756,40 @@ function ShipSpin({ url, size = 3 }) {
 // warna START button neeche atak jaata tha (root ka touch-action none tha)
 function StartScreen({ best, onStart, ship, setShip }) {
     const [fs, setFs] = useState(true)
+    const lastTap = useRef(0)
     const selected = SHIPS.find((s) => s.id === ship) || SHIPS[0]
-    // pointerdown se turant select - phone par click ka wait nahi
-    const pick = (e, id) => {
+    // pointerdown se turant select - phone par click ka wait nahi.
+    // onClick fallback: purane mobile browsers jin par pointer events nahi chalte.
+    // lastTap ka guard dono ke double-fire hone rokta hai.
+    const pickDown = (e, id) => {
         if (e.button) return // sirf left-click / touch
         e.preventDefault()
         e.stopPropagation()
+        lastTap.current = Date.now()
         setShip(id)
+    }
+    const pickClick = (id) => () => {
+        if (Date.now() - lastTap.current < 700) return // pointerdown me ho chuka
+        lastTap.current = Date.now()
+        setShip(id)
+    }
+    const goDown = (e) => {
+        if (e.button) return
+        e.preventDefault()
+        lastTap.current = Date.now()
+        onStart(fs)
+    }
+    const goClick = () => {
+        if (Date.now() - lastTap.current < 700) return
+        lastTap.current = Date.now()
+        onStart(fs)
     }
     return (
         <div
-            className="absolute inset-0 z-20 overflow-y-auto overscroll-contain bg-black/70 p-4 text-white backdrop-blur-sm"
+            className={`absolute inset-0 z-20 overflow-y-auto overscroll-contain p-4 text-white ${
+                // blur phone par mehnga hai - kaali-solid background
+                isTouch ? 'bg-slate-950/95' : 'bg-black/70 backdrop-blur-sm'
+                }`}
             style={{ touchAction: 'pan-y' }}
         >
             <div className="flex min-h-full flex-col items-center justify-center gap-2 py-3 pb-6">
@@ -763,7 +814,9 @@ function StartScreen({ best, onStart, ship, setShip }) {
                         return (
                             <button
                                 key={s.id}
-                                onPointerDown={(e) => pick(e, s.id)}
+                                onPointerDown={(e) => pickDown(e, s.id)}
+                                onClick={pickClick(s.id)}
+                                style={{ touchAction: 'manipulation' }}
                                 className={`select-none rounded-xl border px-4 py-3 text-sm font-bold tracking-wide transition-all active:scale-95 ${on
                                         ? 'border-2 border-sky-300 bg-sky-500/90 text-white shadow-lg shadow-sky-500/50'
                                         : 'border border-slate-500/60 bg-slate-800/70 text-slate-300 active:border-sky-400'
@@ -787,11 +840,9 @@ function StartScreen({ best, onStart, ship, setShip }) {
                     </label>
                 )}
                 <button
-                    onPointerDown={(e) => {
-                        if (e.button) return
-                        e.preventDefault()
-                        onStart(fs)
-                    }}
+                    onPointerDown={goDown}
+                    onClick={goClick}
+                    style={{ touchAction: 'manipulation' }}
                     className="mt-1 select-none rounded-2xl bg-sky-500 px-12 py-4 text-2xl font-black tracking-wider shadow-lg shadow-sky-500/50 transition-all active:scale-95"
                 >
                     ▶ START
@@ -875,31 +926,35 @@ function Play({ restart }) {
             onContextMenu={(e) => e.preventDefault()}
         >
             <style>{`html,body{overscroll-behavior:none} *{-webkit-tap-highlight-color:transparent}`}</style>
-            <Canvas
-                dpr={isTouch ? Math.min(window.devicePixelRatio || 1, 1.5) : 1}
-                gl={{ antialias: false, alpha: false, powerPreference: 'high-performance' }}
-                camera={{ position: [0, 4.5, 12], fov: 62, far: 400 }}
-                onCreated={({ camera }) => camera.lookAt(0, 0, -12)}
-            >
-                <color attach="background" args={['#020617']} />
-                <fog attach="fog" args={['#020617', 60, 150]} />
-                <ambientLight intensity={1.2} />
-                <directionalLight position={[5, 8, 5]} intensity={2.5} />
-                <Stars radius={100} depth={50} count={isTouch ? 600 : 1200} factor={4} fade />
-                <BackgroundRocks />
-                <ResponsiveCamera />
-                {started && (
-                    <World
-                        weapon={weapon}
-                        setWeapon={setWeapon}
-                        addScore={(points) => setScore((s) => s + points)}
-                        damage={hurt}
-                        over={over}
-                        controls={controls}
-                        shipUrl={shipUrl}
-                    />
-                )}
-            </Canvas>
+            {/* phone par start screen par sirf ship-preview canvas chalta hai -
+                2 WebGL contexts saath me phone ko dheema kar dete the, taps late lagte the */}
+            {(!isTouch || started) && (
+                <Canvas
+                    dpr={isTouch ? Math.min(window.devicePixelRatio || 1, 1.5) : 1}
+                    gl={{ antialias: false, alpha: false, powerPreference: 'high-performance' }}
+                    camera={{ position: [0, 4.5, 12], fov: 62, far: 400 }}
+                    onCreated={({ camera }) => camera.lookAt(0, 0, -12)}
+                >
+                    <color attach="background" args={['#020617']} />
+                    <fog attach="fog" args={['#020617', 60, 150]} />
+                    <ambientLight intensity={1.2} />
+                    <directionalLight position={[5, 8, 5]} intensity={2.5} />
+                    <Stars radius={100} depth={50} count={isTouch ? 600 : 1200} factor={4} fade />
+                    <BackgroundRocks />
+                    <ResponsiveCamera />
+                    {started && (
+                        <World
+                            weapon={weapon}
+                            setWeapon={setWeapon}
+                            addScore={(points) => setScore((s) => s + points)}
+                            damage={hurt}
+                            over={over}
+                            controls={controls}
+                            shipUrl={shipUrl}
+                        />
+                    )}
+                </Canvas>
+            )}
 
             {isTouch && started && !over && (
                 <TouchControls controls={controls} weapon={weapon} setWeapon={setWeapon} />
@@ -962,7 +1017,11 @@ function Play({ restart }) {
                     <p className="text-4xl font-bold">Game Over</p>
                     <p className="mt-2">Score: {score}</p>
                     <p className="text-sm text-slate-400">Best: {best}</p>
-                    <button onClick={restart} className="mt-4 cursor-pointer rounded bg-sky-500 px-6 py-2 font-bold">
+                    <button
+                        onClick={restart}
+                        style={{ touchAction: 'manipulation' }}
+                        className="mt-4 cursor-pointer rounded bg-sky-500 px-6 py-3 text-lg font-bold active:scale-95"
+                    >
                         ◀ Dobara khelo
                     </button>
                     <p className="mt-2 text-xs text-slate-400">Start screen par ship bhi badal sakte ho</p>
