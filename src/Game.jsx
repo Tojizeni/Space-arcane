@@ -31,13 +31,19 @@ const WEAPONS = [
 const POOL = 6
 
 const ENEMIES = [
-    { url: GUNSHIP, size: 4, hp: 2, speed: 12, start: [-4, 0, -30], kind: 'hunter' },
-    { url: GUNSHIP, size: 4, hp: 2, speed: 12, start: [3, 1, -60], kind: 'shooter' },
-    { url: DROPSHIP, size: 4.5, hp: 3, speed: 10, start: [4, -1, -45], rotation: [-0.35, 0, 0], kind: 'shooter' },
-    { url: DROPSHIP, size: 4.5, hp: 3, speed: 10, start: [-2, 2, -75], rotation: [-0.35, 0, 0], kind: 'strafer' },
+    { url: GUNSHIP, size: 4, hp: 2, speed: 13, start: [-4, 0, -30], kind: 'hunter' },
+    { url: GUNSHIP, size: 4, hp: 2, speed: 13, start: [3, 1, -60], kind: 'shooter' },
+    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, start: [4, -1, -45], rotation: [-0.35, 0, 0], kind: 'shooter' },
+    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, start: [-2, 2, -75], rotation: [-0.35, 0, 0], kind: 'strafer' },
+    // nayi 4 dushman ships - ab aasmaan me ek waqt par 8 ships
+    { url: GUNSHIP, size: 4, hp: 2, speed: 13, start: [-6, 1, -50], kind: 'shooter' },
+    { url: GUNSHIP, size: 4, hp: 2, speed: 13, start: [6, -1, -65], kind: 'strafer' },
+    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, start: [-3, -2, -85], rotation: [-0.35, 0, 0], kind: 'hunter' },
+    { url: DROPSHIP, size: 4.5, hp: 3, speed: 11, start: [5, 2, -95], rotation: [-0.35, 0, 0], kind: 'shooter' },
     { url: ROCK, size: 2.4, hp: 2, speed: 16, spin: 1.2, start: [1, -2, -40] },
     { url: ROCK, size: 1.8, hp: 1, speed: 19, spin: 2, start: [-5, 2, -55] },
     { url: BIG_ROCK, size: 5, hp: 6, speed: 8, spin: 0.4, start: [5, 1, -80] },
+    { url: ROCK, size: 2, hp: 1, speed: 22, spin: 2.4, start: [-6, -1, -70] }, // tez naya rock
 ]
 
 const LIMIT_X = 10
@@ -134,8 +140,8 @@ function BackgroundRocks({ count = isTouch ? 24 : 45 }) {
     return <instancedMesh ref={mesh} args={[geometry, material, count]} frustumCulled={false} />
 }
 
-const START_Z = [-55, -70, -62, -80, -45, -90, -110]
-const LANES = [-7.5, -2.5, 2.5, 7.5] // har ship ki apni lane
+const START_Z = [-55, -70, -62, -80, -50, -65, -85, -95, -45, -90, -110, -60]
+const LANES = [-7.5, -2.5, 2.5, 7.5, -5, 5, -0.5, 0.5] // har ship ki apni lane (8 ships)
 const FORWARD = new Vector3(0, 0, -1)
 const radiusOf = (i) => ENEMIES[i].size * 0.4
 const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v))
@@ -153,7 +159,7 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
     const [state] = useState(() => ({
         velocity: new Vector3(),
         safe: 0,
-        shots: Array.from({ length: 16 }, () => ({ active: false, velocity: new Vector3() })),
+        shots: Array.from({ length: 48 }, () => ({ active: false, velocity: new Vector3() })),
         aim: new Vector3(),
         toTarget: new Vector3(),
         spread: new Vector3(),
@@ -184,7 +190,7 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
             steerY: 0, // -1 neeche, 0 seedha, 1 upar
             next: random(0.5, 2),
             dodge: 0,
-            fire: random(1.5, 3), // itni der baad pehla burst
+            fire: random(1.2, 2.4), // itni der baad pehla burst (jaldi)
             burst: 0, // is burst me bache hue shots
             bt: 0, // agle burst shot tak waqt
             hold: random(4, 7),
@@ -371,27 +377,28 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
                     if (s.burst > 0) {
                         s.bt -= dt
                         if (s.bt <= 0) {
-                            s.bt = 0.12 // burst ke shots ek dum baad-baad
-                            s.burst -= 1
                             const j = state.shots.findIndex((shot) => !shot.active)
                             if (j >= 0) {
+                                s.bt = 0.11 // burst ke shots ek dum baad-baad
+                                s.burst -= 1
                                 const shot = state.shots[j]
                                 shots.current[j].position.copy(p)
-                                // thora aage ka andaza laga kar fire + thori bhatak
-                                // (spread) taaki bacha ja sake
-                                const time = p.distanceTo(ship.position) / 30
+                                // aage ka behtar andaza (lead 0.85) + halki si bhatak
+                                // - tez bolts (33) to kam waqt milta hai bachne ka
+                                const time = p.distanceTo(ship.position) / 33
                                 shot.velocity.copy(ship.position)
-                                    .addScaledVector(v, time * 0.6)
-                                    .add(state.spread.set(random(-1.6, 1.6), random(-1.2, 1.2), 0))
-                                shot.velocity.sub(p).setLength(30)
+                                    .addScaledVector(v, time * 0.85)
+                                    .add(state.spread.set(random(-0.7, 0.7), random(-0.5, 0.5), 0))
+                                shot.velocity.sub(p).setLength(33)
                                 shot.active = true
                             }
+                            // pool full? agli frame phir try karega - shot loss nahi
                         }
                     } else {
                         s.fire -= dt
                         if (s.fire <= 0) {
-                            s.fire = random(2, 3.6) // break ke baad agla burst
-                            s.burst = Math.random() < 0.4 ? 4 : 3
+                            s.fire = random(1.6, 2.8) // chhota break - lagataar pressure
+                            s.burst = Math.random() < 0.35 ? 5 : 4
                             s.bt = 0
                         }
                     }
@@ -459,7 +466,7 @@ function World({ weapon, setWeapon, addScore, damage, over, controls, shipUrl })
                 state.path.closestPointToPoint(ship.position, true, state.closest)
                 if (state.safe <= 0 && state.closest.distanceTo(ship.position) < 1.2) {
                     v.addScaledVector(shot.velocity, 0.15)
-                    state.safe = 0.8
+                    state.safe = 0.7 // thora kam rest - zyada pressure
                     explode(ball.position, 1)
                     damage(8)
                     shot.active = false
